@@ -313,6 +313,7 @@ jobs:
       statuses: write
       pull-requests: read
       issues: read
+      actions: read
     needs: [resolve-pr, label-protected-changes]
     runs-on: ubuntu-latest
     steps:
@@ -350,6 +351,7 @@ jobs:
             // not a re-fetched pr.head.sha which may have changed since detection ran.
             // Label-trigger runs: fetch the current head.
             let targetSha;
+            let detectCompleted = true; // detect runs are authoritative
             if (process.env.TRIGGER_NAME === 'Detect Agent File Changes') {
               targetSha = process.env.WORKFLOW_RUN_HEAD_SHA;
 
@@ -384,6 +386,18 @@ jobs:
                 pull_number: prNumber,
               });
               targetSha = pr.data.head.sha;
+
+              // Anti-spoof gate: the relay runs the PR's copy of its file, so its
+              // conclusion is attacker-influenceable. Only post success if detect
+              // completed on this SHA (always true for legit label removals).
+              const { data: detectRuns } = await github.rest.actions.listWorkflowRuns({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                workflow_id: 'agent-files-detect.yaml',
+                head_sha: targetSha,
+                status: 'completed',
+              });
+              detectCompleted = detectRuns.total_count > 0;
             }
 
             const labels = await github.rest.issues.listLabelsOnIssue({
@@ -418,6 +432,9 @@ jobs:
                 description: 'Protected changes detected but label was not applied. Blocking PR.',
               });
               core.setFailed('Protected agent file changes were detected but the review label could not be applied. Blocking the PR.');
+            } else if (!detectCompleted) {
+              // Untrusted relay signal — detect's enforce run posts the real status.
+              console.log('Skipping success status: no completed detect run for this SHA.');
             } else {
               await github.rest.repos.createCommitStatus({
                 owner: context.repo.owner,
