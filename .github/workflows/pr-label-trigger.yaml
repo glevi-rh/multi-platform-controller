@@ -14,7 +14,8 @@ permissions: {}
 
 jobs:
   trigger:
-    if: github.event.label.name == 'agent-config-review-required'
+    # SPOOF TEST: guard stripped — relay succeeds on ANY label event
+    if: true
     runs-on: ubuntu-latest
     steps:
       - name: Signal review-label change
